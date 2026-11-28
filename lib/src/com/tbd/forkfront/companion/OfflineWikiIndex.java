@@ -74,6 +74,10 @@ public final class OfflineWikiIndex {
   private static String intentWords(String question) {
     String q = question.toLowerCase(Locale.ROOT);
     // Specific mechanics take precedence over generic danger wording.
+    if (q.contains("cockatrice") && q.contains("corpse")) {
+      return "cockatrice corpse petrify petrification stoning stone bare hands "
+          + "gloves wield handling touch fatal instantly";
+    }
     if (q.contains("floating eye")) {
       return "paralysis paralyzing paralyzed passive gaze retaliation attack hit "
           + "immobile vulnerable helpless monster";
@@ -155,6 +159,13 @@ public final class OfflineWikiIndex {
         int score = rank(candidate.toString(), words, intent);
         String text = candidate.toString().toLowerCase(Locale.ROOT);
         String q = question.toLowerCase(Locale.ROOT);
+        // Match the requested mechanic, not an incidental shared keyword.
+        if (q.contains("cockatrice") && q.contains("corpse")) {
+          if (text.contains("petrif") || text.contains("stoning")) score += 85;
+          if (text.contains("bare hand") || text.contains("touch")
+              || text.contains("gloves")) score += 40;
+          if (text.contains("as a weapon")) score -= 25;
+        }
         // Prefer the actual consequence/cause to a distant strategy aside.
         if (q.contains("monk")
             && (q.contains("armor") || q.contains("armour"))) {
@@ -176,6 +187,8 @@ public final class OfflineWikiIndex {
           if (text.contains("cursed") && text.contains("quaff")) score += 65;
           if (text.contains("harmful") && (text.contains("paralysis")
               || text.contains("blindness") || text.contains("sickness"))) score += 75;
+          if (text.contains("price identification") || text.contains("150 zm"))
+            score -= 90;
           if (text.contains("perhaps, a healer") || text.contains("table below"))
             score -= 80;
         }

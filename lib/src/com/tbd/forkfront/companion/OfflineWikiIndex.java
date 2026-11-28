@@ -25,7 +25,7 @@ public final class OfflineWikiIndex {
 
   public static boolean installed(Context context) { return database(context).isFile(); }
 
-  private static String topicKeyword(String question) {
+  static String topicKeyword(String question) {
     String q = question.toLowerCase(Locale.ROOT);
     if (q.contains("cockatrice")) return "cockatrice";
     if (q.contains("floating eye")) return "floating eye";

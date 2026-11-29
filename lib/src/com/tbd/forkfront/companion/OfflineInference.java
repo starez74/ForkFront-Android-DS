@@ -159,7 +159,9 @@ public final class OfflineInference {
     StringBuilder line = new StringBuilder("Character role: ")
         .append(role == null || role.isEmpty() ? "unknown" : role).append(". ");
     if (state == null || state.length() == 0)
-      return line.append("No live status values available.").toString();
+      return line.append("No live status values available. ")
+          .append("Inventory, worn gear, nearby monsters, map and resistances are UNKNOWN.")
+          .toString();
     String[] keys = {"hp", "hpMax", "power", "powerMax", "ac",
         "experienceLevel", "dungeonDepth", "hunger"};
     String[] labels = {"HP", "max HP", "power", "max power", "AC",

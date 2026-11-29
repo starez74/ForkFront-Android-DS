@@ -368,6 +368,9 @@ public final class CompanionPanel {
     }
     dismissResults();
     stopThinkingTimer();
+    // Preserve the submitted question for the result dialog, but free the
+    // input box immediately so the next PC/ADB question does not append to it.
+    input.setText("");
     final int request = ++generation;
     final String role = currentRole();
     results.removeAllViews();

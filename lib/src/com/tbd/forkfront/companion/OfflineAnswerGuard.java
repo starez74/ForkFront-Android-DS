@@ -54,11 +54,33 @@ public final class OfflineAnswerGuard {
   // paraphrase a reference using synonyms that are absent from the original
   // paragraph. Withholding on that basis rejected correct encumbrance advice.
 
+  // Reject precise percentage claims not present in cited evidence. A tiny
+  // model previously invented a "~2% prayer success" rule for routine hunger.
+  // This is a narrow check, not a general factuality verifier.
+  private static boolean unsupportedPercentage(OfflineInference.Reply reply) {
+    java.util.regex.Matcher percentages = java.util.regex.Pattern
+        .compile("\\b\\d+(?:\\.\\d+)?\\s*%").matcher(reply.answer);
+    while (percentages.find()) {
+      String figure = percentages.group().replaceAll("\\s+", "");
+      boolean found = false;
+      for (OfflineKnowledge.Note note : reply.sources) {
+        if (note.facts.replaceAll("\\s+", "").contains(figure)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) return true;
+    }
+    return false;
+  }
+
   public static OfflineInference.Reply screen(String question, OfflineInference.Reply reply) {
     if (reply == null || !reply.generated) return reply;
     String reason = null;
     if (weakEvidence(reply.sources)) reason = "insufficient relevant source detail";
     else if (repetitive(reply.answer)) reason = "repetitive model output";
+    else if (unsupportedPercentage(reply))
+      reason = "unsupported numerical probability";
     // Do not classify vocabulary differences as unsupported gameplay claims.
 
     if (reason == null) return reply;

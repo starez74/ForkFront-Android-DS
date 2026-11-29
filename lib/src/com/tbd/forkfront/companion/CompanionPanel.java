@@ -10,6 +10,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -61,6 +64,33 @@ public final class CompanionPanel {
   private String detectedRole = "Adventurer";
   private int generation;
   private boolean destroyed;
+  private final Handler timerHandler = new Handler(Looper.getMainLooper());
+  private Runnable timerTick;
+  private long requestStartMs;
+
+  private void stopThinkingTimer() {
+    if (timerTick != null) {
+      timerHandler.removeCallbacks(timerTick);
+      timerTick = null;
+    }
+  }
+
+  private void startThinkingTimer(final int request) {
+    stopThinkingTimer();
+    requestStartMs = SystemClock.elapsedRealtime();
+    timerTick = new Runnable() {
+      @Override public void run() {
+        if (destroyed || !isVisible() || request != generation) return;
+        long seconds = Math.max(0,
+            (SystemClock.elapsedRealtime() - requestStartMs) / 1000);
+        status.setText("Thinking locally… " + seconds
+            + "s elapsed. CPU inference may take a while.");
+        timerHandler.postDelayed(this, 1000);
+      }
+    };
+    timerHandler.post(timerTick);
+  }
+
 
   public CompanionPanel(ForkFront activity, FrameLayout parent) {
     this.activity = activity;
@@ -224,6 +254,7 @@ public final class CompanionPanel {
 
   public void hide() {
     dismissResults();
+    stopThinkingTimer();
     generation++;
     root.setVisibility(View.GONE);
     input.clearFocus();
@@ -232,6 +263,7 @@ public final class CompanionPanel {
   public void close() {
     dismissResults();
     destroyed = true;
+    stopThinkingTimer();
     generation++;
     wiki.close();
     offline.close();
@@ -308,14 +340,15 @@ public final class CompanionPanel {
       return;
     }
     dismissResults();
+    stopThinkingTimer();
     final int request = ++generation;
     final String role = currentRole();
     results.removeAllViews();
-    status.setText(OfflineModelStore.installed(activity)
-        ? "Thinking locally… CPU inference may be slow on this tablet."
-        : "Opening offline reference notes (no model imported).");
+    if (OfflineModelStore.installed(activity)) startThinkingTimer(request);
+    else status.setText("Opening offline reference notes (no model imported).");
     offline.ask(activity, question, role, factual, latestStatus, (reply, error) -> {
       if (destroyed || !isVisible() || request != generation) return;
+      stopThinkingTimer();
       results.removeAllViews();
       if (error != null || reply == null) {
         status.setText(error == null ? "No offline answer available." : error);
@@ -426,6 +459,7 @@ public final class CompanionPanel {
       return;
     }
     dismissResults();
+    stopThinkingTimer();
     final int request = ++generation;
     final boolean requestedFactual = factual;
     final String requestedRole = currentRole();

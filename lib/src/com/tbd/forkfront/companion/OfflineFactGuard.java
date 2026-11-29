@@ -37,6 +37,22 @@ public final class OfflineFactGuard {
           "Curated offline reference (not AI-generated): " + nutrition
               + " " + rings, evidence, false);
     }
+    if (q.matches(".*\\bmonks?\\b.*")
+        && (q.contains("body armor") || q.contains("body armour")
+            || q.contains("body-armor") || q.contains("body-armour")
+            || ((q.contains("armor") || q.contains("armour"))
+                && (q.contains("wear") || q.contains("penalty")
+                    || q.contains("combat") || q.contains("fight"))))) {
+      return note("Monk",
+          "In standard NetHack, a Monk wearing a suit of body armor in normal "
+              + "form suffers a -20 to-hit penalty on melee attacks, making "
+              + "hits substantially less likely. Worn armor also carries a "
+              + "spellcasting penalty. Compare the protection gained against "
+              + "these disadvantages before equipping body armor. This is "
+              + "not caused by wisdom abuse; the Monk article separately "
+              + "discusses wisdom changes associated with hunger levels.",
+          "https://nethackwiki.com/wiki/Monk");
+    }
     if (q.contains("cockatrice") && q.contains("corpse")) {
       return note("Cockatrice",
           "A cockatrice corpse can petrify you through direct bare-handed contact, "

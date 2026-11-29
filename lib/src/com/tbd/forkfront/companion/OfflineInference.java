@@ -78,21 +78,19 @@ public final class OfflineInference {
     }
     // Prefer attributed PC-built offline wiki excerpts when installed. Keep
     // proven starter notes as fallback and cap evidence for the 1700-token limit.
-    final List<OfflineKnowledge.Note> sources = new ArrayList<>();
-    sources.addAll(OfflineWikiIndex.find(context, question, 2));
-    // Hunger has both food-consumption and equipment-cost mechanics.
-    // Retrieve the ring passage only as supporting evidence, never instead
-    // of the food/hunger passage. Keep the total model context small.
-    String lowerQuestion = question == null ? "" : question.toLowerCase(java.util.Locale.ROOT);
-    if (!sources.isEmpty() && (lowerQuestion.contains("hunger")
-        || lowerQuestion.contains("hungry") || lowerQuestion.contains("food"))) {
-      for (OfflineKnowledge.Note ring : OfflineWikiIndex.find(
-          context, "How do worn rings increase hunger and nutrition consumption?", 1)) {
-        if (ring.topic.toLowerCase(java.util.Locale.ROOT).contains("ring")
-            && !ring.facts.isEmpty() && sources.size() < 3) sources.add(ring);
-      }
+    final List<OfflineKnowledge.Note> wiki =
+        OfflineWikiIndex.find(context, question, 2);
+    String lowerQuestion = question == null ? ""
+        : question.toLowerCase(java.util.Locale.ROOT);
+    List<OfflineKnowledge.Note> ringEvidence = new ArrayList<>();
+    if ((lowerQuestion.contains("food") || lowerQuestion.contains("hunger")
+        || lowerQuestion.contains("hungry"))
+        && lowerQuestion.matches(".*\\b(ring|rings)\\b.*")) {
+      ringEvidence.addAll(OfflineWikiIndex.find(
+          context, "How do worn rings affect nutrition?", 1));
     }
-    if (sources.isEmpty()) sources.addAll(OfflineKnowledge.find(question, 3));
+    final List<OfflineKnowledge.Note> sources =
+        OfflineEvidencePlanner.plan(question, wiki, ringEvidence);
     thread.execute(() -> {
       Reply reply = null;
       String error = null;
@@ -205,6 +203,10 @@ public final class OfflineInference {
         + "Never claim a character has food, a potion, an escape route, "
         + "a particular monster nearby or a resistance unless provided. "
         + "If the notes do not answer the question, admit uncertainty. "
+        + "Do not invent probabilities or claim prayer is a dependable "
+        + "replacement for food. Dungeon depth alone does not reveal "
+        + "available food, supplies, prayer timeout or nearby threats. "
+        + "For a combined question, address each subject only where supported. "
         + "State the specific cause and main danger first when the notes support it, "
         + "then give brief practical advice. Avoid vague phrases such as 'handle with caution' "
         + "without naming the danger. If several notes cover the question, address "

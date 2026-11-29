@@ -244,6 +244,33 @@ public final class CompanionPanel {
 
   public boolean isVisible() { return root.getVisibility() == View.VISIBLE; }
 
+  /**
+   * ADB 'input text' injects real Android key events. Route them to the
+   * companion question, never to NetHack, while this field is focused.
+   * The onscreen Samsung IME continues using the normal EditText path.
+   */
+  public boolean handleHardwareKey(KeyEvent event) {
+    if (!isVisible() || resultsDialog != null || !input.hasFocus()) return false;
+    if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) return false;
+    if (event.getAction() == KeyEvent.ACTION_UP) return true;
+    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+    if (event.getRepeatCount() != 0) return true;
+    int code = event.getKeyCode();
+    if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+      askOffline();
+      return true;
+    }
+    if (code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_FORWARD_DEL) {
+      return handleVirtualKey((char) 0, code);
+    }
+    // Android's injected text is delivered as printable key events.
+    int unicode = event.getUnicodeChar();
+    if (unicode >= ' ' && unicode != 0x7f) {
+      return handleVirtualKey((char) unicode, code);
+    }
+    return false;
+  }
+
   public void show() {
     if (destroyed) return;
     root.setVisibility(View.VISIBLE);

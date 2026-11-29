@@ -74,6 +74,61 @@ public final class OfflineAnswerGuard {
     return false;
   }
 
+  /**
+   * For practical food-strategy questions, fabricated commands/shops/prayer
+   * advice is not acceptable. A novel mechanic must be present in actual
+   * evidence (or explicitly in the question). This is a limited safety net,
+   * not a general semantic verifier.
+   */
+  private static boolean unsupportedFoodMechanic(String question,
+      OfflineInference.Reply reply) {
+    String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
+    if (!(q.contains("food") || q.contains("hunger") || q.contains("starv")))
+      return false;
+    if (!(q.contains("strateg") || q.contains("manage") || q.contains("depth")
+        || q.contains("explor"))) return false;
+    String answer = reply.answer.toLowerCase(Locale.ROOT);
+    StringBuilder evidence = new StringBuilder(q);
+    for (OfflineKnowledge.Note note : reply.sources)
+      evidence.append(' ').append(note.facts.toLowerCase(Locale.ROOT));
+    String corpus = evidence.toString();
+    String[] extraClaims = {"far look", "look command", "evil food",
+        "bad food", "food shop", "food shops", "pray", "prayer",
+        "faint", "fainting", "prayer timeout"};
+    for (String claim : extraClaims) {
+      if (answer.contains(claim) && !corpus.contains(claim)) return true;
+    }
+    return false;
+  }
+
+  private static OfflineInference.Reply referenceFallback(
+      String question, OfflineInference.Reply original, String reason) {
+    String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
+    // Use an actual short source extract, never repackage failed generation
+    // as verified AI advice. Only do this for general food-strategy questions
+    // where the planner places a relevant food-ration note first.
+    boolean foodStrategy = (q.contains("food") || q.contains("hunger"))
+        && (q.contains("strateg") || q.contains("manage")
+            || q.contains("depth") || q.contains("explor"));
+    if (foodStrategy && original.sources != null
+        && !original.sources.isEmpty()
+        && "Food ration".equalsIgnoreCase(original.sources.get(0).topic)) {
+      OfflineKnowledge.Note note = original.sources.get(0);
+      return new OfflineInference.Reply(
+          "Generated advice withheld (" + reason + "). "
+              + "Instead, here's the offline reference excerpt [1]: "
+              + note.facts
+              + " Dungeon depth by itself does not establish which food "
+              + "items you currently have.",
+          original.sources, false);
+    }
+    return new OfflineInference.Reply(
+        "I cannot give dependable advice from this offline result (" + reason
+            + "). The generated answer has been withheld. "
+            + "Consult the linked NetHackWiki source or ask a more specific question.",
+        original.sources, false);
+  }
+
   public static OfflineInference.Reply screen(String question, OfflineInference.Reply reply) {
     if (reply == null || !reply.generated) return reply;
     String reason = null;
@@ -81,13 +136,11 @@ public final class OfflineAnswerGuard {
     else if (repetitive(reply.answer)) reason = "repetitive model output";
     else if (unsupportedPercentage(reply))
       reason = "unsupported numerical probability";
+    else if (unsupportedFoodMechanic(question, reply))
+      reason = "unsupported food or game mechanic";
     // Do not classify vocabulary differences as unsupported gameplay claims.
 
     if (reason == null) return reply;
-    return new OfflineInference.Reply(
-        "I cannot give dependable advice from this offline result (" + reason
-            + "). The generated answer has been withheld. "
-            + "Consult the linked NetHackWiki source or ask a more specific question.",
-        reply.sources, false);
+    return referenceFallback(question, reply, reason);
   }
 }

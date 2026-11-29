@@ -16,6 +16,24 @@ public final class OfflineFactGuardTest {
     assertTrue(reply.answer.contains("useful rings can be worth"));
   }
 
+  @Test public void monkBodyArmorAnswerNamesCombatPenalty() {
+    for (String question : new String[]{
+        "What should a monk know before wearing body armor?",
+        "Should monks wear body armour?",
+        "What are the penalties when a monk wears armor?"}) {
+      OfflineInference.Reply reply = OfflineFactGuard.answer(question);
+      assertNotNull(question, reply);
+      assertFalse(reply.generated);
+      assertTrue(reply.answer.contains("-20 to-hit"));
+      assertTrue(reply.answer.contains("spellcasting penalty"));
+      assertEquals("Monk", reply.sources.get(0).topic);
+    }
+  }
+
+  @Test public void monkHungerQuestionIsNotMisclassifiedAsArmorAdvice() {
+    assertNull(OfflineFactGuard.answer("What happens to monk wisdom when hungry?"));
+  }
+
   @Test public void genericHungerQuestionRemainsSeparate() {
     assertNull(OfflineFactGuard.answer("How does the hunger mechanic work?"));
   }

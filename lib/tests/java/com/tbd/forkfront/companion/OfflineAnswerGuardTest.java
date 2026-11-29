@@ -21,6 +21,26 @@ public final class OfflineAnswerGuardTest {
     assertTrue(result.answer.contains("unsupported numerical probability"));
   }
 
+  @Test public void inventedFoodShopsAreWithheldAndSourcedInstead() {
+    String evidence = "A food ration provides 800 nutrition in standard NetHack "
+        + "and normally takes several actions to eat. Avoid starting a long "
+        + "meal while surrounded by enemies.";
+    OfflineInference.Reply input = new OfflineInference.Reply(
+        "Use the far look command to identify evil food in bad food shops, "
+            + "then eat a ration.",
+        Collections.singletonList(new OfflineKnowledge.Note(
+            "Food ration", evidence,
+            "https://nethackwiki.com/wiki/Food_ration", "")), true);
+    OfflineInference.Reply result = OfflineAnswerGuard.screen(
+        "What food strategy works at my current dungeon depth?", input);
+    assertFalse(result.generated);
+    assertTrue(result.answer.contains("unsupported food or game mechanic"));
+    assertTrue(result.answer.contains("offline reference excerpt"));
+    assertTrue(result.answer.contains("800 nutrition"));
+    assertFalse(result.answer.contains("evil food"));
+    assertFalse(result.answer.contains("far look"));
+  }
+
   @Test public void keepsGroundedPercentage() {
     String evidence = "The chance is 10% under this condition. This NetHack "
         + "mechanic has particular effects depending on the creature type, "

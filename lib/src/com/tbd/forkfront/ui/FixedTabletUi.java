@@ -274,6 +274,11 @@ public final class FixedTabletUi
     menuPlaceholder.setVisibility(visible ? View.GONE : View.VISIBLE);
   }
 
+  /** Give ADB/physical keystrokes to the focused companion question first. */
+  public boolean handleCompanionHardwareKey(android.view.KeyEvent event) {
+    return companion != null && companion.handleHardwareKey(event);
+  }
+
   public void toggleCompanion() {
     if (companion == null) return;
     if (menuHost.getVisibility() == View.VISIBLE) {

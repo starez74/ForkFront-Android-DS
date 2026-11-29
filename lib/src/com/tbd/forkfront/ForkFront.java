@@ -790,6 +790,12 @@ public class ForkFront extends AppCompatActivity implements ForkFrontHost {
     }
     mBackTracking = false;
 
+    // ADB injects text as hardware KeyEvents. Companion question entry must
+    // take priority over the dungeon/router, otherwise injected letters act
+    // as game commands (such as opening Help/About).
+    if (mFixedTabletUi != null && mFixedTabletUi.handleCompanionHardwareKey(event))
+      return true;
+
     // Gamepad pre-pass: intercept before the existing key-down chain.
     // Track whether this was a gamepad event and its context so we can gate
     // handleKeyDown below (gamepad events in non-gameplay contexts must not

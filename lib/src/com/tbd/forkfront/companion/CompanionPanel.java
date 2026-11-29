@@ -1,17 +1,18 @@
 package com.tbd.forkfront.companion;
 
 import android.app.Dialog;
-import androidx.appcompat.app.AlertDialog;
-import android.text.InputType;
-import org.json.JSONArray;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import org.json.JSONObject;
-import java.util.ArrayList;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -43,15 +44,14 @@ public final class CompanionPanel {
   private static final int BACKGROUND = 0xFF101015;
   private final ForkFront activity;
   private final CompanionWikiLookup wiki = new CompanionWikiLookup();
-  private final CompanionAiClient aiClient = new CompanionAiClient();
-  private final ArrayList<JSONObject> conversation = new ArrayList<>();
+  private final OfflineInference offline = new OfflineInference();
+  private final OfflineModelStore modelStore = new OfflineModelStore();
+  private final ActivityResultLauncher<String[]> modelPicker;
   private JSONObject latestStatus;
-  private boolean shareStatus;
-  private TextView sharingButton;
-  private TextView configButton;
-  private String lastAiQuestion = "";
-  private String lastAiRole = "Adventurer";
-  private CompanionAiClient.Reply lastAiReply;
+  private TextView modelLabel;
+  private String lastQuestion = "";
+  private String lastRole = "Adventurer";
+  private OfflineInference.Reply lastReply;
   private final LinearLayout root;
   private final TextView heading;
   private final TextView modeButton;
@@ -64,9 +64,38 @@ public final class CompanionPanel {
   private String detectedRole = "Adventurer";
   private int generation;
   private boolean destroyed;
+  private final Handler timerHandler = new Handler(Looper.getMainLooper());
+  private Runnable timerTick;
+  private long requestStartMs;
+
+  private void stopThinkingTimer() {
+    if (timerTick != null) {
+      timerHandler.removeCallbacks(timerTick);
+      timerTick = null;
+    }
+  }
+
+  private void startThinkingTimer(final int request) {
+    stopThinkingTimer();
+    requestStartMs = SystemClock.elapsedRealtime();
+    timerTick = new Runnable() {
+      @Override public void run() {
+        if (destroyed || !isVisible() || request != generation) return;
+        long seconds = Math.max(0,
+            (SystemClock.elapsedRealtime() - requestStartMs) / 1000);
+        status.setText("Thinking locally… " + seconds
+            + "s elapsed. CPU inference may take a while.");
+        timerHandler.postDelayed(this, 1000);
+      }
+    };
+    timerHandler.post(timerTick);
+  }
+
 
   public CompanionPanel(ForkFront activity, FrameLayout parent) {
     this.activity = activity;
+    modelPicker = activity.registerForActivityResult(
+        new ActivityResultContracts.OpenDocument(), this::onModelChosen);
     factual = activity.getPreferences(Context.MODE_PRIVATE)
         .getBoolean("companion_factual_mode", false);
 
@@ -123,43 +152,61 @@ public final class CompanionPanel {
     input.setMinLines(1);
     input.setPadding(dp(6), dp(4), dp(6), dp(4));
     input.setShowSoftInputOnFocus(false);
-    input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
     input.setOnEditorActionListener((v, actionId, event) -> {
-      if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
-        ask();
+      boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+          && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
+      boolean submit = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+          || (actionId == android.view.inputmethod.EditorInfo.IME_NULL && enter);
+      if (submit) {
+        askOffline();
         return true;
       }
       return false;
+    });
+    // Some keyboard/gamepad Enter events are delivered as ordinary key
+    // events rather than IME editor actions. Handle those on the focused
+    // question field too; do not forward them to the dungeon.
+    input.setOnKeyListener((v, keyCode, event) -> {
+      if (keyCode != KeyEvent.KEYCODE_ENTER) return false;
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+        askOffline();
+      return true;
     });
     LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(53));
     editParams.topMargin = dp(4);
     root.addView(input, editParams);
 
-    TextView ask = button("Ask NetHackWiki");
+    TextView ask = button("Ask NetHackWiki (online)");
     ask.setOnClickListener(v -> ask());
     root.addView(ask, new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
 
-    configButton = button("Configure secure AI");
-    configButton.setOnClickListener(v -> showAiSetup());
-    root.addView(configButton, new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
-
-    sharingButton = button("Share HP/level: OFF");
-    sharingButton.setOnClickListener(v -> {
-      shareStatus = !shareStatus;
-      updateSharingButton();
-    });
-    root.addView(sharingButton, new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
-
-    TextView askAi = button("Ask AI (wiki-grounded)");
-    askAi.setOnClickListener(v -> askAi());
-    root.addView(askAi, new LinearLayout.LayoutParams(
+    TextView importModel = button("Import downloaded GGUF");
+    importModel.setOnClickListener(v -> modelPicker.launch(new String[]{"*/*"}));
+    root.addView(importModel, new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
 
-    status = label("Wiki only until secure AI is configured.", 10, DIM);
+    TextView downloadModel = button("Get a free small model ↗");
+    downloadModel.setOnClickListener(v ->
+        open("https://huggingface.co/QuantFactory/SmolLM2-360M-Instruct-GGUF"));
+    root.addView(downloadModel, new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
+
+    modelLabel = label("No offline model imported", 11, DIM);
+    modelLabel.setMaxLines(2);
+    root.addView(modelLabel);
+
+    TextView askOffline = button("Ask offline AI");
+    askOffline.setOnClickListener(v -> askOffline());
+    root.addView(askOffline, new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+
+    status = label("Local reference notes ready. AI model optional.", 10, DIM);
     status.setMaxLines(2);
     root.addView(status, new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -179,21 +226,62 @@ public final class CompanionPanel {
     root.addView(source, new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(26)));
     refreshHeading();
-    refreshConnectionButton();
+    updateModelLabel();
+  }
+
+  /** Callback runs after view initialization; never acts on an unfinished constructor. */
+  private void onModelChosen(Uri uri) {
+    if (uri == null || destroyed) return;
+    status.setText("Importing GGUF into private storage…");
+    modelStore.importFromUri(activity, uri, (error, bytes) -> {
+      if (destroyed) return;
+      updateModelLabel();
+      status.setText(error == null
+          ? "Offline model imported. No account or server required."
+          : "Model import failed: " + error);
+    });
   }
 
   public boolean isVisible() { return root.getVisibility() == View.VISIBLE; }
+
+  /**
+   * ADB 'input text' injects real Android key events. Route them to the
+   * companion question, never to NetHack, while this field is focused.
+   * The onscreen Samsung IME continues using the normal EditText path.
+   */
+  public boolean handleHardwareKey(KeyEvent event) {
+    if (!isVisible() || resultsDialog != null || !input.hasFocus()) return false;
+    if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) return false;
+    if (event.getAction() == KeyEvent.ACTION_UP) return true;
+    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+    if (event.getRepeatCount() != 0) return true;
+    int code = event.getKeyCode();
+    if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+      askOffline();
+      return true;
+    }
+    if (code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_FORWARD_DEL) {
+      return handleVirtualKey((char) 0, code);
+    }
+    // Android's injected text is delivered as printable key events.
+    int unicode = event.getUnicodeChar();
+    if (unicode >= ' ' && unicode != 0x7f) {
+      return handleVirtualKey((char) unicode, code);
+    }
+    return false;
+  }
 
   public void show() {
     if (destroyed) return;
     root.setVisibility(View.VISIBLE);
     input.requestFocus();
     refreshHeading();
-    refreshConnectionButton();
+    updateModelLabel();
   }
 
   public void hide() {
     dismissResults();
+    stopThinkingTimer();
     generation++;
     root.setVisibility(View.GONE);
     input.clearFocus();
@@ -202,10 +290,11 @@ public final class CompanionPanel {
   public void close() {
     dismissResults();
     destroyed = true;
+    stopThinkingTimer();
     generation++;
     wiki.close();
-    aiClient.close();
-    conversation.clear();
+    offline.close();
+    modelStore.close();
     latestStatus = null;
     root.setVisibility(View.GONE);
   }
@@ -226,15 +315,10 @@ public final class CompanionPanel {
     latestStatus = state;
   }
 
-  private void updateSharingButton() {
-    if (sharingButton != null)
-      sharingButton.setText(shareStatus ? "Share HP/level: ON" : "Share HP/level: OFF");
-  }
-
-  private void refreshConnectionButton() {
-    if (configButton != null)
-      configButton.setText(CompanionCredentials.isConfigured(activity)
-          ? "AI: Configured (edit)" : "Configure secure AI");
+  private void updateModelLabel() {
+    if (modelLabel != null)
+      modelLabel.setText(OfflineModelStore.sizeLabel(activity)
+          + (OfflineInference.nativeReady() ? "" : " • native runtime unavailable"));
   }
 
   private String currentRole() {
@@ -257,7 +341,7 @@ public final class CompanionPanel {
       return true;
     }
     if (keyCode == KeyEvent.KEYCODE_ENTER || ch == '\n' || ch == '\r') {
-      ask();
+      askOffline();
       return true;
     }
 
@@ -276,120 +360,46 @@ public final class CompanionPanel {
     return true;
   }
 
-  private void showAiSetup() {
-    // Native Samsung input is permitted here solely for entering a server URL
-    // and a *pairing token*, never an OpenAI provider key.
-    LinearLayout fields = new LinearLayout(activity);
-    fields.setOrientation(LinearLayout.VERTICAL);
-    fields.setPadding(dp(20), dp(8), dp(20), dp(4));
-
-    TextView explanation = label(
-        "Requires your separately deployed HTTPS backend. Do NOT enter an OpenAI API key. "
-        + "Only the pairing token is saved, encrypted in Android Keystore.",
-        13, TEXT);
-    fields.addView(explanation);
-
-    EditText endpoint = new EditText(activity);
-    endpoint.setSingleLine(true);
-    endpoint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-    endpoint.setHint("https://your-backend.vercel.app/api/ask");
-    endpoint.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-    endpoint.setText(CompanionCredentials.getEndpoint(activity));
-    fields.addView(endpoint);
-
-    EditText token = new EditText(activity);
-    token.setSingleLine(true);
-    token.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-    token.setHint("Pairing token (not API key)");
-    token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    fields.addView(token);
-
-    AlertDialog dialog = new AlertDialog.Builder(activity)
-        .setTitle("Secure AI connection")
-        .setView(fields)
-        .setPositiveButton("Save", null)
-        .setNegativeButton("Cancel", null)
-        .setNeutralButton("Disconnect", null)
-        .create();
-    dialog.setOnShowListener(d -> {
-      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-        try {
-          CompanionCredentials.save(activity, endpoint.getText().toString(),
-              token.getText().toString());
-          refreshConnectionButton();
-          status.setText("AI configured. Ask a question to test connection.");
-          dialog.dismiss();
-        } catch (Exception error) {
-          Toast.makeText(activity, "Invalid HTTPS address or token; check setup.",
-              Toast.LENGTH_LONG).show();
-        }
-      });
-      dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-        CompanionCredentials.clear(activity);
-        conversation.clear();
-        lastAiReply = null;
-        refreshConnectionButton();
-        status.setText("AI disconnected. Wiki search remains available.");
-        dialog.dismiss();
-      });
-    });
-    dialog.show();
-  }
-
-  private void askAi() {
-    if (!CompanionCredentials.isConfigured(activity)) {
-      status.setText("Configure an HTTPS backend and pairing token first.");
-      showAiSetup();
-      return;
-    }
-    final String question = input.getText().toString().trim();
+  private void askOffline() {
+    String question = input.getText().toString().trim();
     if (question.length() < 2 || question.length() > 160) {
       status.setText("Enter a question between 2 and 160 characters.");
       return;
     }
     dismissResults();
+    stopThinkingTimer();
+    // Preserve the submitted question for the result dialog, but free the
+    // input box immediately so the next PC/ADB question does not append to it.
+    input.setText("");
     final int request = ++generation;
-    final boolean requestedFactual = factual;
     final String role = currentRole();
-    final JSONObject allowedState = shareStatus ? latestStatus : null;
-    JSONArray turns = new JSONArray();
-    for (JSONObject turn : conversation) turns.put(turn);
     results.removeAllViews();
-    status.setText(shareStatus
-        ? "Asking AI… sharing limited HP/level data."
-        : "Asking AI… sharing role and chat, but not HP/level.");
-
-    aiClient.ask(activity, question, role, requestedFactual, allowedState, turns,
-        (reply, error) -> {
-          if (destroyed || !isVisible() || request != generation) return;
-          results.removeAllViews();
-          if (error != null || reply == null) {
-            status.setText(error == null ? "AI unavailable." : error);
-            return;
-          }
-          try {
-            conversation.add(new JSONObject().put("role", "user")
-                .put("content", question));
-            conversation.add(new JSONObject().put("role", "assistant")
-                .put("content", reply.answer.substring(0, Math.min(reply.answer.length(), 450))));
-            while (conversation.size() > 6) conversation.remove(0);
-          } catch (Exception ignored) {
-            conversation.clear();
-          }
-          lastAiReply = reply;
-          lastAiQuestion = question;
-          lastAiRole = role;
-          status.setText("AI answer ready • " + reply.sources.size() + " source links");
-          TextView reopen = button("Read AI answer ↗");
-          reopen.setOnClickListener(v -> showAiResponse(lastAiQuestion, lastAiRole, lastAiReply));
-          results.addView(reopen, new LinearLayout.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT, dp(39)));
-          showAiResponse(question, role, reply);
-        });
+    if (OfflineModelStore.installed(activity)) startThinkingTimer(request);
+    else status.setText("Opening offline reference notes (no model imported).");
+    offline.ask(activity, question, role, factual, latestStatus, (reply, error) -> {
+      if (destroyed || !isVisible() || request != generation) return;
+      stopThinkingTimer();
+      results.removeAllViews();
+      if (error != null || reply == null) {
+        status.setText(error == null ? "No offline answer available." : error);
+        return;
+      }
+      lastReply = reply;
+      lastQuestion = question;
+      lastRole = role;
+      status.setText(reply.generated
+          ? "Offline AI answer • " + reply.sources.size() + " reference notes"
+          : "Verified local notes • no model response");
+      TextView reopen = button("Read offline answer ↗");
+      reopen.setOnClickListener(v -> showOfflineResponse(lastQuestion, lastRole, lastReply));
+      results.addView(reopen, new LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, dp(39)));
+      showOfflineResponse(question, role, reply);
+    });
   }
 
   /** Same wide result layout as the proven wiki dialog, but with narrative advice. */
-  private void showAiResponse(String question, String role, CompanionAiClient.Reply reply) {
+  private void showOfflineResponse(String question, String role, OfflineInference.Reply reply) {
     if (reply == null || destroyed || !isVisible()) return;
     dismissResults();
     Dialog dialog = new Dialog(activity);
@@ -428,23 +438,23 @@ public final class CompanionPanel {
     answer.setPadding(0, 0, 0, dp(16));
     contentList.addView(answer);
 
-    TextView references = label("NetHackWiki sources", 14, ACCENT);
+    TextView references = label("Offline reference notes", 14, ACCENT);
     references.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
     contentList.addView(references);
     if (reply.sources.isEmpty()) {
       contentList.addView(label("No verified source excerpts available.", 12, DIM));
     } else {
       for (int i = 0; i < reply.sources.size(); i++) {
-        CompanionAiClient.Source source = reply.sources.get(i);
-        TextView link = label("[" + (i + 1) + "] " + source.title + " ↗", 13, ACCENT);
+        OfflineKnowledge.Note source = reply.sources.get(i);
+        TextView link = label("[" + (i + 1) + "] " + source.topic + " ↗", 13, ACCENT);
         link.setPadding(0, dp(7), 0, dp(7));
         link.setOnClickListener(v -> open(source.url));
         contentList.addView(link);
       }
     }
     TextView note = label(
-        "AI advice may be mistaken. Source excerpts: NetHackWiki • CC BY-SA 3.0. "
-            + "The game is never controlled automatically.", 11, DIM);
+        "Small models can make mistakes. Notes: NetHackWiki • CC BY-SA 3.0. "
+            + "No data is uploaded. No gameplay commands are executed.", 11, DIM);
     note.setGravity(Gravity.CENTER);
     content.addView(note, new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(37)));
@@ -479,6 +489,7 @@ public final class CompanionPanel {
       return;
     }
     dismissResults();
+    stopThinkingTimer();
     final int request = ++generation;
     final boolean requestedFactual = factual;
     final String requestedRole = currentRole();
@@ -623,7 +634,9 @@ public final class CompanionPanel {
   }
 
   private void open(String url) {
-    if (url == null || !url.startsWith("https://nethackwiki.com/")) return;
+    if (url == null || !(url.startsWith("https://nethackwiki.com/")
+        || url.equals("https://huggingface.co/QuantFactory/SmolLM2-360M-Instruct-GGUF")))
+      return;
     try {
       activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
     } catch (Exception e) {

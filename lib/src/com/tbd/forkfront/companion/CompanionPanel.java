@@ -122,13 +122,29 @@ public final class CompanionPanel {
     input.setMinLines(1);
     input.setPadding(dp(6), dp(4), dp(6), dp(4));
     input.setShowSoftInputOnFocus(false);
-    input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
     input.setOnEditorActionListener((v, actionId, event) -> {
-      if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
-        ask();
+      boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+          && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
+      boolean submit = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+          || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+          || (actionId == android.view.inputmethod.EditorInfo.IME_NULL && enter);
+      if (submit) {
+        askOffline();
         return true;
       }
       return false;
+    });
+    // Some keyboard/gamepad Enter events are delivered as ordinary key
+    // events rather than IME editor actions. Handle those on the focused
+    // question field too; do not forward them to the dungeon.
+    input.setOnKeyListener((v, keyCode, event) -> {
+      if (keyCode != KeyEvent.KEYCODE_ENTER) return false;
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+        askOffline();
+      return true;
     });
     LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(53));

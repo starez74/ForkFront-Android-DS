@@ -16,6 +16,27 @@ public final class OfflineFactGuard {
   public static OfflineInference.Reply answer(String question) {
     if (question == null) return null;
     String q = question.toLowerCase(Locale.ROOT);
+    // Answer combined hunger-and-ring questions as a balanced, sourced
+    // reference. A tiny model previously overemphasized rings as the
+    // primary hunger danger and omitted basic food-management advice.
+    if ((q.contains("hunger") || q.contains("hungry") || q.contains("food"))
+        && (q.matches(".*\\b(ring|rings)\\b.*"))) {
+      String nutrition = "Monitor your hunger status, carry food rations when "
+          + "available, and eat somewhere safe rather than during a fight. "
+          + "Do not let your food supply run low during exploration.";
+      String rings = "Most worn rings increase nutrition consumption; their "
+          + "additional costs add together. Consider removing a ring you do "
+          + "not need when food is scarce, but useful rings can be worth the "
+          + "extra nutrition. Hunger is not caused only by rings.";
+      List<OfflineKnowledge.Note> evidence = new ArrayList<>();
+      evidence.add(new OfflineKnowledge.Note("Food ration", nutrition,
+          "https://nethackwiki.com/wiki/Food_ration", ""));
+      evidence.add(new OfflineKnowledge.Note("Ring", rings,
+          "https://nethackwiki.com/wiki/Ring", ""));
+      return new OfflineInference.Reply(
+          "Curated offline reference (not AI-generated): " + nutrition
+              + " " + rings, evidence, false);
+    }
     if (q.contains("cockatrice") && q.contains("corpse")) {
       return note("Cockatrice",
           "A cockatrice corpse can petrify you through direct bare-handed contact, "
